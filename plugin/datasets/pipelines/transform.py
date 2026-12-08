@@ -1,13 +1,14 @@
 import numpy as np
 import mmcv
 
-from mmdet.datasets.builder import PIPELINES
+from plugin.kitscenes_loading import (DeferredJpeg, draw_photometric, record_normalize, record_pad,
+                                      record_photometric, record_resize)
+from plugin.utils.registry import PIPELINES
 from numpy import random
 
-# KITScenes with img_decoder 'dali' / 'gpu': the images are DeferredJpegs, the image transforms record their steps on
-# them and the mapper decodes and replays them on its device (plugin/kitscenes_loading.py)
-from ...kitscenes_loading import DeferredJpeg, draw_photometric, record_normalize, record_pad, record_photometric, \
-    record_resize
+# img_decoder 'dali'/'gpu' (plugin/kitscenes_loading.py): the views are DeferredJpeg objects; the transforms with
+# supports_deferred_images record their steps on them (same sizes, camera matrices and random draws as for decoded
+# images) and the model's MapDataPreprocessor replays them after decoding on its device.
 
 @PIPELINES.register_module(force=True)
 class Normalize3D(object):
@@ -36,12 +37,8 @@ class Normalize3D(object):
                 result dict.
         """
         for key in results.get('img_fields', ['img']):
-            if isinstance(results[key][0], DeferredJpeg):
-                results[key] = [record_normalize(
-                    img, self.mean, self.std, self.to_rgb) for img in results[key]]
-                continue
-            results[key] = [mmcv.imnormalize(
-                img, self.mean, self.std, self.to_rgb) for img in results[key]]
+            results[key] = [record_normalize(img, self.mean, self.std, self.to_rgb) if isinstance(img, DeferredJpeg)
+                            else mmcv.imnormalize(img, self.mean, self.std, self.to_rgb) for img in results[key]]
         results['img_norm_cfg'] = dict(
             mean=self.mean, std=self.std, to_rgb=self.to_rgb)
         return results
@@ -84,15 +81,14 @@ class PadMultiViewImages(object):
         original_shape = [img.shape for img in results['img']]
 
         for key in results.get('img_fields', ['img']):
-            if isinstance(results[key][0], DeferredJpeg):  # recorded; the shapes before are in original_shape
-                padded_img = [record_pad(
-                    img, self.size, self.size_divisor, self.pad_val) for img in results[key]]
-            elif self.size is not None:
-                padded_img = [mmcv.impad(
-                    img, shape=self.size, pad_val=self.pad_val) for img in results[key]]
+            if self.size is not None:
+                padded_img = [record_pad(img, size=self.size, pad_val=self.pad_val) if isinstance(img, DeferredJpeg)
+                              else mmcv.impad(img, shape=self.size, pad_val=self.pad_val) for img in results[key]]
             elif self.size_divisor is not None:
-                padded_img = [mmcv.impad_to_multiple(
-                    img, self.size_divisor, pad_val=self.pad_val) for img in results[key]]
+                padded_img = [record_pad(img, size_divisor=self.size_divisor, pad_val=self.pad_val)
+                              if isinstance(img, DeferredJpeg) else
+                              mmcv.impad_to_multiple(img, self.size_divisor, pad_val=self.pad_val)
+                              for img in results[key]]
             results[key] = padded_img
 
         if self.change_intrinsics:
@@ -151,6 +147,7 @@ class ResizeMultiViewImages(object):
         size (tuple, optional): resize target size, (h, w).
         change_intrinsics (bool): whether to update intrinsics.
     """
+
     supports_deferred_images = True
 
     def __init__(self, size=None, scale=None, change_intrinsics=True):
@@ -173,10 +170,8 @@ class ResizeMultiViewImages(object):
                 target_h = self.size[0]
                 target_w = self.size[1]
             
-            if isinstance(img, DeferredJpeg):
-                # the size and scales of mmcv.imresize(return_scale=True); the resize is replayed on the device
-                scaleW = target_w / img.shape[1]
-                scaleH = target_h / img.shape[0]
+            if isinstance(img, DeferredJpeg):  # recorded; the scales as mmcv.imresize computes them
+                scaleW, scaleH = target_w / img.shape[1], target_h / img.shape[0]
                 tmp = record_resize(img, target_h, target_w)
             else:
                 tmp, scaleW, scaleH = mmcv.imresize(img,
@@ -253,16 +248,13 @@ class PhotoMetricDistortionMultiViewImage:
             dict: Result dict with images distorted.
         """
         imgs = results['img']
-        if isinstance(imgs[0], DeferredJpeg):
-            # the draws of the loop below, from the same numpy stream in the same order; this transform has the
-            # channel swap commented out, coin flip included, so none is drawn (swap=False)
-            for img in imgs:
-                record_photometric(img, draw_photometric(
-                    self.brightness_delta, (self.contrast_lower, self.contrast_upper),
-                    (self.saturation_lower, self.saturation_upper), self.hue_delta, swap=False))
-            return results
         new_imgs = []
         for img in imgs:
+            if isinstance(img, DeferredJpeg):  # the same draws from the same stream, in the same order; no swap
+                new_imgs.append(record_photometric(img, draw_photometric(
+                    self.brightness_delta, (self.contrast_lower, self.contrast_upper),
+                    (self.saturation_lower, self.saturation_upper), self.hue_delta, swap=False)))
+                continue
             assert img.dtype == np.float32, \
                 'PhotoMetricDistortion needs the input image of dtype np.float32,'\
                 ' please set "to_float32=True" in "LoadImageFromFile" pipeline'

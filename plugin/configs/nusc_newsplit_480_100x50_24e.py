@@ -75,7 +75,7 @@ model = dict(
         bev_w=bev_w,
         use_grid_mask=True,
         img_backbone=dict(
-            type='ResNet',
+            type='mmdet.ResNet',
             with_cp=False,
             # pretrained='./resnet50_checkpoint.pth',
             pretrained='open-mmlab://detectron2/resnet50_caffe',
@@ -89,7 +89,7 @@ model = dict(
             dcn=dict(type='DCNv2', deform_groups=1, fallback_on_stride=False),
             stage_with_dcn=(False, False, True, True)),
         img_neck=dict(
-            type='FPN',
+            type='mmdet.FPN',
             in_channels=[512, 1024, 2048],
             out_channels=bev_embed_dims,
             start_level=0,
@@ -131,7 +131,7 @@ model = dict(
             ),
         ),
         positional_encoding=dict(
-            type='LearnedPositionalEncoding',
+            type='mmdet.LearnedPositionalEncoding',
             num_feats=bev_embed_dims//2,
             row_num_embed=bev_h,
             col_num_embed=bev_w,
@@ -206,7 +206,7 @@ model = dict(
             )
         ),
         loss_cls=dict(
-            type='FocalLoss',
+            type='mmdet.FocalLoss',
             use_sigmoid=True,
             gamma=2.0,
             alpha=0.25,
@@ -221,7 +221,7 @@ model = dict(
             type='HungarianLinesAssigner',
                 cost=dict(
                     type='MapQueriesCost',
-                    cls_cost=dict(type='FocalLossCost', weight=5.0),
+                    cls_cost=dict(type='mmdet.FocalLossCost', weight=5.0),
                     reg_cost=dict(type='LinesL1Cost', weight=50.0, beta=0.01, permute=permute),
                     ),
                 ),

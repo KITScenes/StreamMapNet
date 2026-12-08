@@ -1,8 +1,7 @@
 import torch
 import torch.nn as nn
-from IPython import embed
-from mmdet.models import NECKS
-from mmcv.cnn.utils import kaiming_init, constant_init
+from plugin.utils.registry import NECKS
+from mmengine.model.weight_init import kaiming_init, constant_init
 
 
 @NECKS.register_module()

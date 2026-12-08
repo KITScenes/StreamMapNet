@@ -6,11 +6,11 @@ except ImportError:
         '`MultiScaleDeformableAttention` in MMCV has been moved to '
         '`mmcv.ops.multi_scale_deform_attn`, please update your MMCV')
     from mmcv.cnn.bricks.transformer import MultiScaleDeformableAttention
-from mmcv.runner import force_fp32, auto_fp16
-from mmcv.cnn.bricks.registry import ATTENTION
+from plugin.utils.fp16_utils import force_fp32, auto_fp16
+from plugin.utils.registry import ATTENTION
 
 
-from mmcv.runner.base_module import BaseModule, ModuleList, Sequential
+from mmengine.model import BaseModule, ModuleList, Sequential
 from mmcv.cnn.bricks.transformer import build_attention
 
 import math
@@ -21,10 +21,9 @@ import torch.nn as nn
 import torch.nn.functional as F
 from torch.autograd.function import Function, once_differentiable
 
-from mmcv import deprecated_api_warning
-from mmcv.cnn import constant_init, xavier_init
-from mmcv.cnn.bricks.registry import ATTENTION
-from mmcv.runner import BaseModule
+from mmengine.utils import deprecated_api_warning
+from mmengine.model.weight_init import constant_init, xavier_init
+from plugin.utils.registry import ATTENTION
 from mmcv.utils import ext_loader
 ext_module = ext_loader.load_ext(
     '_ext', ['ms_deform_attn_backward', 'ms_deform_attn_forward'])
@@ -37,7 +36,6 @@ class MultiScaleDeformableAttentionFp16(BaseModule):
     def __init__(self, attn_cfg=None,init_cfg=None,**kwarg):
         super(MultiScaleDeformableAttentionFp16,self).__init__(init_cfg)
 
-        # import ipdb; ipdb.set_trace()
         self.deformable_attention = build_attention(attn_cfg)
         self.deformable_attention.init_weights()
         self.fp16_enabled = False
@@ -54,7 +52,6 @@ class MultiScaleDeformableAttentionFp16(BaseModule):
                 spatial_shapes=None,
                 level_start_index=None,
                 **kwargs):
-        # import ipdb; ipdb.set_trace()
         return self.deformable_attention(query,
                 key=key,
                 value=value,
@@ -383,7 +380,7 @@ class MultiScaleDeformableAttentionFP32(BaseModule):
             raise ValueError(
                 f'Last dim of reference_points must be'
                 f' 2 or 4, but get {reference_points.shape[-1]} instead.')
-        if torch.cuda.is_available():
+        if torch.cuda.is_available() and value.is_cuda:
             output = MultiScaleDeformableAttnFunctionFp32.apply(
                 value, spatial_shapes, level_start_index, sampling_locations,
                 attention_weights, self.im2col_step)

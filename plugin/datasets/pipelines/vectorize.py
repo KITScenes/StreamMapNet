@@ -1,5 +1,5 @@
 import numpy as np
-from mmdet.datasets.builder import PIPELINES
+from plugin.utils.registry import PIPELINES
 from shapely.geometry import LineString
 from numpy.typing import NDArray
 from typing import List, Tuple, Union, Dict
@@ -21,8 +21,7 @@ class VectorizeMap(object):
         sample_dist (float): interpolate distance. Set to -1 to ignore.
     """
 
-    # touches no image (allowed with deferred image decoding)
-    supports_deferred_images = True
+    supports_deferred_images = True  # touches no camera image
 
     def __init__(self, 
                  roi_size: Union[Tuple, List], 

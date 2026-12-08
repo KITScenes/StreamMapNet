@@ -1,10 +1,12 @@
 import torch
-from mmdet.core.bbox.match_costs.builder import MATCH_COST
-from mmdet.core.bbox.match_costs import build_match_cost
+from mmengine.structures import InstanceData
 from torch.nn.functional import smooth_l1_loss
 
-from mmdet.core.bbox.iou_calculators import bbox_overlaps
-from mmdet.core.bbox.transforms import bbox_cxcywh_to_xyxy
+from mmdet.models.task_modules.assigners.match_cost import BaseMatchCost
+from mmdet.structures.bbox import bbox_cxcywh_to_xyxy, bbox_overlaps
+from plugin.utils.registry import MATCH_COST
+
+build_match_cost = MATCH_COST.build
 def chamfer_distance(line1, line2) -> float:
     ''' Calculate chamfer distance between two lines. Make sure the 
     lines are interpolated.
@@ -376,7 +378,11 @@ class MapQueriesCost(object):
     def __call__(self, preds: dict, gts: dict):
 
         # classification and bboxcost.
-        cls_cost = self.cls_cost(preds['scores'], gts['labels'])
+        if isinstance(self.cls_cost, BaseMatchCost):
+            # mmdet 3.x's costs (mmdet.FocalLossCost, ...) take the predictions and GT as InstanceData
+            cls_cost = self.cls_cost(InstanceData(scores=preds['scores']), InstanceData(labels=gts['labels']))
+        else:
+            cls_cost = self.cls_cost(preds['scores'], gts['labels'])
 
         # regression cost
         regkwargs = {}

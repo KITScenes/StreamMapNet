@@ -4,18 +4,19 @@ import warnings
 
 import torch
 import torch.nn as nn
-from mmcv.cnn import build_activation_layer, build_norm_layer, xavier_init
-from mmcv.cnn.bricks.registry import (TRANSFORMER_LAYER,
+from mmcv.cnn import build_activation_layer, build_norm_layer
+from mmengine.model.weight_init import xavier_init
+from plugin.utils.registry import (TRANSFORMER_LAYER,
                                       TRANSFORMER_LAYER_SEQUENCE)
 from mmcv.cnn.bricks.transformer import (BaseTransformerLayer,
                                          TransformerLayerSequence,
                                          build_transformer_layer_sequence)
-from mmcv.runner.base_module import BaseModule
+from mmengine.model import BaseModule
 from torch.nn.init import normal_
 
-from mmdet.models.utils.builder import TRANSFORMER
+from plugin.utils.registry import TRANSFORMER
 
-from mmdet.models.utils.transformer import Transformer
+from plugin.utils.transformer import Transformer
 
 try:
     from mmcv.ops.multi_scale_deform_attn import MultiScaleDeformableAttention

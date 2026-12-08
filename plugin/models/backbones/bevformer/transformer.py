@@ -7,17 +7,16 @@
 import numpy as np
 import torch
 import torch.nn as nn
-from mmcv.cnn import xavier_init
+from mmengine.model.weight_init import xavier_init
 from mmcv.cnn.bricks.transformer import build_transformer_layer_sequence
-from mmcv.runner.base_module import BaseModule
+from mmengine.model import BaseModule
 
-from mmdet.models.utils.builder import TRANSFORMER
+from plugin.utils.registry import TRANSFORMER
 from torch.nn.init import normal_
-from mmcv.runner.base_module import BaseModule
 from torchvision.transforms.functional import rotate
 from .temporal_self_attention import TemporalSelfAttention
 from .spatial_cross_attention import MSDeformableAttention3D
-from mmcv.runner import force_fp32, auto_fp16
+from plugin.utils.fp16_utils import force_fp32, auto_fp16
 
 
 @TRANSFORMER.register_module()

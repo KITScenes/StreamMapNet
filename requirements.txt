@@ -1,2 +1,11 @@
-av2
-nuscenes-devkit
+# Pip dependencies of the OpenMMLab 2.x environment (Python 3.10; docs/kitscenes.md "Environment"). PyTorch, mmcv,
+# mmengine, mmdet, mmsegmentation and mmdetection3d are installed before, per docs/kitscenes.md, so they are NOT
+# pinned here. nuscenes-devkit is NOT listed: install it with `pip install nuscenes-devkit==1.2.0 --no-deps` (its own
+# pins would downgrade numpy / Shapely; 1.1.9 to 1.1.11 fail at import with matplotlib >= 3.8).
+av2==0.2.1
+einops
+prettytable
+# The KITScenes packages, pinned by git tag (local checkouts work too: pip install <path>/kitscenes[map]
+# <path>/kitscenes-mmdet3d).
+kitscenes[map] @ git+https://github.com/KIT-MRT/kitscenes.git@v0.2.0
+kitscenes-mmdet3d @ git+https://github.com/KITScenes/kitscenes-mmdet3d.git@v0.2.0

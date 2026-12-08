@@ -9,16 +9,20 @@ import random
 from functools import partial
 
 import numpy as np
-from mmcv.parallel import collate
-from mmcv.runner import get_dist_info
-from mmcv.utils import Registry, build_from_cfg
+from mmengine.dist import get_dist_info
+from mmengine.registry import FUNCTIONS
 from torch.utils.data import DataLoader
 
-from mmdet.datasets.samplers import GroupSampler
-from .samplers.group_sampler import DistributedGroupSampler
+from plugin.utils.data_container import collate
+from .samplers.group_sampler import GroupSampler, DistributedGroupSampler
 from .samplers.distributed_sampler import DistributedSampler
 from .samplers.group_sampler import InfiniteGroupEachSampleInBatchSampler
 from .samplers.sampler import build_sampler
+
+# mmcv 1.x's DataContainer collate, for mmengine's runner: train_dataloader.collate_fn = dict(type='dc_collate',
+# samples_per_gpu=...); MapDataPreprocessor unwraps the containers as mmcv 1.x's scatter did
+FUNCTIONS.register_module(name='dc_collate', module=collate)
+
 
 def build_dataloader(dataset,
                      samples_per_gpu,
@@ -87,7 +91,8 @@ def build_dataloader(dataset,
         batch_sampler = None
 
     # True entry here!!!
-    if runner_type['type'] == 'IterBasedRunner' and shuffler_sampler['type'] =='InfiniteGroupEachSampleInBatchSampler':
+    if runner_type['type'] == 'IterBasedRunner' and shuffler_sampler is not None and \
+            shuffler_sampler['type'] == 'InfiniteGroupEachSampleInBatchSampler':
         # TODO: original has more options, but I'm not using them 
         # https://github.com/open-mmlab/mmdetection/blob/3b72b12fe9b14de906d1363982b9fba05e7d47c1/mmdet/datasets/builder.py#L145-L157
         batch_sampler = build_sampler(shuffler_sampler, dict(

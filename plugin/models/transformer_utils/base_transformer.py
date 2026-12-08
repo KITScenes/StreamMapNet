@@ -3,15 +3,15 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from mmcv.cnn import xavier_init, constant_init
-from mmcv.cnn.bricks.registry import (ATTENTION,
+from mmengine.model.weight_init import xavier_init, constant_init
+from plugin.utils.registry import (ATTENTION,
                                       TRANSFORMER_LAYER_SEQUENCE)
 from mmcv.cnn.bricks.transformer import (MultiScaleDeformableAttention,
                                          TransformerLayerSequence,
                                          build_transformer_layer_sequence)
-from mmcv.runner.base_module import BaseModule
+from mmengine.model import BaseModule
 
-from mmdet.models.utils.builder import TRANSFORMER
+from plugin.utils.registry import TRANSFORMER
 
 @TRANSFORMER_LAYER_SEQUENCE.register_module()
 class PlaceHolderEncoder(nn.Module):

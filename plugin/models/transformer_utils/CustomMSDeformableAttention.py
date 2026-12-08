@@ -14,15 +14,15 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from mmcv.cnn import xavier_init, constant_init
-from mmcv.cnn.bricks.registry import (ATTENTION,
+from mmengine.model.weight_init import xavier_init, constant_init
+from plugin.utils.registry import (ATTENTION,
                                       TRANSFORMER_LAYER_SEQUENCE)
 from mmcv.cnn.bricks.transformer import TransformerLayerSequence
 import math
-from mmcv.runner.base_module import BaseModule, ModuleList, Sequential
-from mmcv.utils import (ConfigDict, build_from_cfg, deprecated_api_warning,
-                        to_2tuple)
-
+from mmengine.model import BaseModule, ModuleList, Sequential
+from mmengine import ConfigDict
+from mmengine.registry import build_from_cfg
+from mmengine.utils import deprecated_api_warning, to_2tuple
 from mmcv.utils import ext_loader
 from mmcv.ops.multi_scale_deform_attn import (MultiScaleDeformableAttnFunction,
                                               multi_scale_deformable_attn_pytorch)

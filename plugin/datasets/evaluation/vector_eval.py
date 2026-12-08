@@ -1,8 +1,8 @@
 from functools import partial
 import numpy as np
 from multiprocessing import Pool
-from mmdet3d.datasets import build_dataset, build_dataloader
-import mmcv
+from mmengine.fileio import dump, load
+from mmengine.utils import ProgressBar
 from .AP import instance_match, average_precision
 import prettytable
 from time import time
@@ -11,17 +11,19 @@ from shapely.geometry import LineString
 from numpy.typing import NDArray
 from typing import Dict, List, Optional
 from logging import Logger
-from mmcv import Config
+from mmengine.config import Config
 from copy import deepcopy
 import os
 from IPython import embed
+from plugin.utils.registry import DATASETS
 
-from .. import kitscenes_benchmark as ksb
+from ..builder import build_dataloader
 
 INTERP_NUM = 200 # number of points to interpolate during evaluation
 THRESHOLDS = [0.5, 1.0, 1.5] # AP thresholds
-N_WORKERS = 16 # num workers to parallel
+N_WORKERS = int(os.getenv('STREAMMAPNET_EVAL_WORKERS', '16')) # num workers to parallel (GT dataloader, AP pool)
 SAMPLE_DIST = 0.15
+
 
 def _single_thread_worker():
     """Pool initializer: the forked workers inherit the parent's OpenMP state; when the parent has run torch ops on
@@ -30,9 +32,16 @@ def _single_thread_worker():
     import torch
     torch.set_num_threads(1)
 
+def _is_kitscenes(dataset):
+    return type(dataset).__name__ == 'KITScenesDataset'
+
 
 class VectorEvaluate(object):
     """Evaluator for vectorized map.
+
+    KITScenes (``KITScenesDataset``): the GT is collected from the info file in memory (no ``./tmp_gts_*.pkl``, which
+    outlived a new conversion), keyed on the infos' ``labels_key`` (``metadata.labels_id`` of the conversion); a submission that states another ``labels_key`` (predictions on the infos of another
+    conversion) and a submission whose tokens differ from the GT's (a missing or an extra token) are refused.
 
     Args:
         dataset_cfg (Config): dataset cfg for gt
@@ -40,16 +49,10 @@ class VectorEvaluate(object):
     """
 
     def __init__(self, dataset_cfg: Config, n_workers: int=N_WORKERS) -> None:
-        self.dataset = build_dataset(dataset_cfg)
+        self.dataset = DATASETS.build(dataset_cfg)
         self.cat2id = self.dataset.cat2id
         self.id2cat = {v: k for k, v in self.cat2id.items()}
         self.n_workers = n_workers
-        # KITScenes (KITScenesDataset.is_kitscenes): GT of the scored frames (eval_tokens) keyed on the infos'
-        # labels_id / frames_id, predictions paired by token
-        self.kitscenes = getattr(self.dataset, 'is_kitscenes', False)
-        if self.kitscenes and not self.dataset.has_labels:
-            raise ValueError(f'{self.dataset.ann_file}: infos without labels (has_labels=False, test split): nothing '
-                             'to evaluate; write the submission with tools/test.py --format-only')
         self.new_split = 'newsplit' in self.dataset.ann_file
         self.roi_size = self.dataset.roi_size
         if self.roi_size == (60, 30):
@@ -57,20 +60,38 @@ class VectorEvaluate(object):
         elif self.roi_size == (100, 50):
             self.thresholds = [1.0, 1.5, 2.0]
         
-    @cached_property
+    @property
     def gts(self) -> Dict[str, Dict[int, List[NDArray]]]:
-        roi_size = self.dataset.roi_size
-        if self.kitscenes:
-            # the dataset's gt_cache_file (default None: no cache; the GT is read from the info file in seconds),
-            # valid only for the labels_key it was written for
-            tmp_file = self.dataset.gt_cache_file
-            gts = ksb.load_gt_cache(tmp_file, self.dataset.labels_key)
-            if gts is None:
-                scored = ksb.scored_tokens(self.dataset)  # the scored frames (metadata.eval_tokens) only
+        if _is_kitscenes(self.dataset):
+            # in memory, keyed on the labels of the info file (a new conversion is collected again)
+            key = self.dataset.labels_key
+            if getattr(self, '_gts_key', None) != key:
+                from plugin.kitscenes_infos import eval_tokens
                 gts = self._collect_gts()
-                gts = {t: gts[t] for t in scored}
-                ksb.save_gt_cache(tmp_file, self.dataset.labels_key, gts)
-            return gts
+                # the scored frames of the infos (metadata.eval_tokens; the same for every model), in their order
+                scored = eval_tokens(self.dataset.metadata, self.dataset.ann_file, gts)
+                self._gts, self._gts_key = {t: gts[t] for t in scored}, key
+            return self._gts
+        if getattr(self, '_gts', None) is None:
+            self._gts = self._cached_gts()
+        return self._gts
+
+    def _collect_gts(self):
+        print('collecting gts...')
+        gts = {}
+        self.dataloader = build_dataloader(
+            self.dataset, samples_per_gpu=1, workers_per_gpu=self.n_workers, shuffle=False, dist=False)
+        pbar = ProgressBar(len(self.dataloader))
+        for data in self.dataloader:
+            token = deepcopy(data['img_metas'].data[0][0]['token'])
+            gt = deepcopy(data['vectors'].data[0][0])
+            gts[token] = gt
+            pbar.update()
+            del data # avoid dataloader memory crash
+        return gts
+
+    def _cached_gts(self):
+        roi_size = self.dataset.roi_size
         if 'av2' in self.dataset.ann_file:
             dataset = 'av2'
         else:
@@ -81,27 +102,14 @@ class VectorEvaluate(object):
             tmp_file = f'./tmp_gts_{dataset}_{roi_size[0]}x{roi_size[1]}.pkl'
         if os.path.exists(tmp_file):
             print(f'loading cached gts from {tmp_file}')
-            gts = mmcv.load(tmp_file)
+            gts = load(tmp_file)
             return gts
 
         gts = self._collect_gts()
+
         if not os.path.exists(tmp_file):
             print(f"saving gt to {tmp_file}")
-            mmcv.dump(gts, tmp_file)
-        return gts
-
-    def _collect_gts(self):
-        print('collecting gts...')
-        gts = {}
-        self.dataloader = build_dataloader(
-            self.dataset, samples_per_gpu=1, workers_per_gpu=self.n_workers, shuffle=False, dist=False)
-        pbar = mmcv.ProgressBar(len(self.dataloader))
-        for data in self.dataloader:
-            token = deepcopy(data['img_metas'].data[0][0]['token'])
-            gt = deepcopy(data['vectors'].data[0][0])
-            gts[token] = gt
-            pbar.update()
-            del data # avoid dataloader memory crash
+            dump(gts, tmp_file)
         return gts
     
     def interp_fixed_num(self, 
@@ -196,7 +204,31 @@ class VectorEvaluate(object):
         
         return tp_fp_score_by_thr # {0.5: (M, 2), 1.0: (M, 2), 1.5: (M, 2)}
         
-    def evaluate(self, 
+    def _check_kitscenes_submission(self, submission, result_path):
+        from plugin.kitscenes_infos import has_labels
+        if not has_labels(self.dataset.metadata):
+            raise ValueError(f'{self.dataset.ann_file}: label-free infos (a test split) have no GT to evaluate')
+        gt_key = self.dataset.labels_key
+        meta = submission.get('meta') or {}
+        pred_key = meta.get('labels_key')
+        gt_frames, pred_frames = self.dataset.metadata.get('frames_id'), meta.get('frames_id')
+        if gt_frames and pred_frames and gt_frames != pred_frames:
+            raise ValueError(f'{result_path}: predictions for other scored frames (frames_id {pred_frames}) than the '
+                             f'GT\'s ({self.dataset.ann_file}: {gt_frames})')
+        if meta.get('has_labels') is not False and pred_key is not None and pred_key != gt_key:
+            raise ValueError(f'{result_path}: the predictions were made on infos with {pred_key}, the evaluation GT '
+                             f'({self.dataset.ann_file}) has {gt_key}: another conversion; infer again')
+        pred_tokens, gt_tokens = set(submission['results']), set(self.gts)
+        missing, extra = sorted(gt_tokens - pred_tokens), sorted(pred_tokens - gt_tokens)
+        if missing:
+            raise ValueError(
+                f'{result_path}: {len(missing)} of the {len(gt_tokens)} scored GT frames ({self.dataset.ann_file}, '
+                f'metadata.eval_tokens) have no prediction (e.g. {missing[:2]}); predictions and GT must come from the '
+                f'same infos')
+        if extra:  # predicting more frames is allowed (e.g. every stream frame): not scored
+            print(f'{len(extra)} predicted frames are not scored (not in metadata.eval_tokens), ignored')
+
+    def evaluate(self,
                  result_path: str, 
                  metric: str='chamfer', 
                  logger: Optional[Logger]=None) -> Dict[str, float]:
@@ -212,13 +244,11 @@ class VectorEvaluate(object):
             new_result_dict (Dict): evaluation results. AP by categories.
         '''
         
-        submission = mmcv.load(result_path)
-        results = submission['results']
-        if self.kitscenes:
-            # every scored frame has a prediction (others are ignored), made on infos of the same frames / labels
-            ksb.check_tokens(self.gts.keys(), results.keys(), result_path)
-            ksb.check_submission(submission.get('meta'), self.dataset, result_path)
-        
+        results = load(result_path)
+        if _is_kitscenes(self.dataset):
+            self._check_kitscenes_submission(results, result_path)
+        results = results['results']
+
         # re-group samples and gt by label
         samples_by_cls = {label: [] for label in self.id2cat.keys()}
         num_gts = {label: 0 for label in self.id2cat.keys()}
@@ -258,7 +288,7 @@ class VectorEvaluate(object):
             pool = Pool(self.n_workers, initializer=_single_thread_worker)
         
         sum_mAP = 0
-        pbar = mmcv.ProgressBar(len(self.id2cat))
+        pbar = ProgressBar(len(self.id2cat))
         for label in self.id2cat.keys():
             samples = samples_by_cls[label] # List[(pred_lines, scores, gts)]
             result_dict[self.id2cat[label]] = {
@@ -319,7 +349,7 @@ class VectorEvaluate(object):
                 round(result_dict[self.id2cat[label]]['AP'], 4),
             ])
         
-        from mmcv.utils import print_log
+        from mmengine.logging import print_log
         print_log('\n'+str(table), logger=logger)
         mAP_normal = 0
         for label in self.id2cat.keys():

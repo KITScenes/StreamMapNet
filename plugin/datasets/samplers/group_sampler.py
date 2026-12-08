@@ -11,7 +11,9 @@ import copy
 import torch.distributed as dist
 import numpy as np
 import torch
-from mmcv.runner import get_dist_info
+from mmengine.dist import get_dist_info
+from mmengine.dist.utils import get_comm_device
+from mmdet3d.registry import DATA_SAMPLERS
 from torch.utils.data import Sampler
 from .sampler import SAMPLER
 import random
@@ -140,7 +142,7 @@ class DistributedGroupSampler(Sampler):
         self.epoch = epoch
 
 
-def sync_random_seed(seed=None, device='cuda'):
+def sync_random_seed(seed=None, device=None):
     """Make sure different ranks share the same seed.
     All workers must call this function, otherwise it will deadlock.
     This method is generally used in `DistributedSampler`,
@@ -154,7 +156,7 @@ def sync_random_seed(seed=None, device='cuda'):
     Args:
         seed (int, Optional): The seed. Default to None.
         device (str): The device where the seed will be put on.
-            Default to 'cuda'.
+            Default to None: the device of the process group's backend.
     Returns:
         int: Seed to be used.
     """
@@ -166,6 +168,8 @@ def sync_random_seed(seed=None, device='cuda'):
 
     if num_replicas == 1:
         return seed
+    if device is None:
+        device = get_comm_device()
 
     if rank == 0:
         random_num = torch.tensor(seed, dtype=torch.int32, device=device)
@@ -174,6 +178,7 @@ def sync_random_seed(seed=None, device='cuda'):
     dist.broadcast(random_num, src=0)
     return random_num.item()
 
+@DATA_SAMPLERS.register_module()
 @SAMPLER.register_module()
 class InfiniteGroupEachSampleInBatchSampler(Sampler):
     """
@@ -197,10 +202,13 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         seed (int, optional): random seed used to shuffle the sampler if
             ``shuffle=True``. This number should be identical across all
             processes in the distributed group. Default: 0.
+        sampler, batch_size (optional): as mmengine's runner builds a batch sampler
+            (``train_dataloader.batch_sampler``): the dataset and the seed are taken from
+            ``sampler`` (the dataloader's ``sampler``), ``batch_size`` is ``samples_per_gpu``.
     """
 
     def __init__(self, 
-                 dataset,
+                 dataset=None,
                  seq_split_num=-1,
                  num_iters_to_seq=0,
                  random_drop=0,
@@ -208,7 +216,19 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
                  num_replicas=None,
                  rank=None,
                  seed=0,
+                 sampler=None,
+                 batch_size=None,
                  seq_at_num_iters=False):
+        self.sampler = sampler  # read by mmengine's DistSamplerSeedHook
+        if sampler is not None:
+            if dataset is None:
+                dataset = sampler.dataset
+            seed = getattr(sampler, 'seed', seed)
+        if batch_size is not None:
+            samples_per_gpu = batch_size
+        if seed is None:
+            seed = 0
+        self._seed_arg = seed
 
         _rank, _num_replicas = get_dist_info()
         if num_replicas is None:
@@ -221,13 +241,9 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         self.num_replicas = num_replicas
         self.rank = rank
         self.seq_split_num = seq_split_num
-        self.sub_seq_generator = torch.Generator()
-        self.sub_seq_generator.manual_seed(self.rank + seed)
-        self.seed = sync_random_seed(seed)
         self.random_drop = random_drop
 
         self.size = len(self.dataset)
-        self._iters = 0
         self.num_iters_to_seq = num_iters_to_seq
         self.seq_at_num_iters = seq_at_num_iters
         
@@ -243,6 +259,16 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
             group_idx: np.where(self.flag == group_idx)[0].tolist()
             for group_idx in range(self.groups_num)} 
 
+        self._init_state(seed)
+
+    def _init_state(self, seed):
+        """The sampling state from the seed: the random generators, the per-slot group order and sequence
+        buffers, the iteration count (for num_iters_to_seq)."""
+        self.sub_seq_generator = torch.Generator()
+        self.sub_seq_generator.manual_seed(self.rank + seed)
+        self.seed = sync_random_seed(seed)
+        self._iters = 0
+
         self.group_idx_to_sample_idxs_generator = {
             group_idx: self._sample_sub_sequence(group_idx)
             for group_idx in range(self.groups_num)
@@ -256,6 +282,16 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         
         # Keep track of a buffer of dataset sample idxs for each local sample idx
         self.buffer_per_local_sample = [[] for _ in range(self.batch_size)]
+        # the last group of each slot (in the instance, not in __iter__: a new iterator continues the same stream)
+        self.last_group_idx_batch = [-1 for i in range(self.batch_size)]
+
+    def skip_batches(self, num_batches, seed=None):
+        """Resume (``ResumableIterBasedTrainLoop``): the state of an uninterrupted run after ``num_batches``
+        batches, from the seed, without loading any sample; the next iterator continues from there."""
+        self._init_state(self._seed_arg if seed is None else seed)
+        it = iter(self)
+        for _ in range(num_batches):
+            next(it)
 
     def _infinite_group_indices(self):
         g = torch.Generator()
@@ -301,7 +337,7 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         
 
     def __iter__(self):
-        last_group_idx_batch = [-1 for i in range(self.batch_size)]
+        last_group_idx_batch = self.last_group_idx_batch
         while True:
             curr_batch = []
             for local_sample_idx in range(self.batch_size):

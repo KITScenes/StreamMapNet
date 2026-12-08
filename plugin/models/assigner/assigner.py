@@ -1,10 +1,9 @@
 import torch
 
-from mmdet.core.bbox.builder import BBOX_ASSIGNERS
-from mmdet.core.bbox.assigners import AssignResult
-from mmdet.core.bbox.assigners import BaseAssigner
-from mmdet.core.bbox.match_costs import build_match_cost
+from mmdet.models.task_modules.assigners import AssignResult, BaseAssigner
 from scipy.optimize import linear_sum_assignment
+
+from plugin.utils.registry import BBOX_ASSIGNERS, MATCH_COST
 
 @BBOX_ASSIGNERS.register_module()
 class HungarianLinesAssigner(BaseAssigner):
@@ -34,7 +33,7 @@ class HungarianLinesAssigner(BaseAssigner):
                     ),
                  **kwargs):
 
-        self.cost = build_match_cost(cost)
+        self.cost = MATCH_COST.build(cost)
 
     def assign(self,
                preds: dict,
@@ -103,10 +102,9 @@ class HungarianLinesAssigner(BaseAssigner):
                               'to install scipy first.')
         try:
             matched_row_inds, matched_col_inds = linear_sum_assignment(cost)
-        except:
-            print('cost max{}, min{}'.format(cost.max(), cost.min()))
-            from IPython import embed
-            embed()
+        except Exception as e:
+            raise RuntimeError(
+                f'linear_sum_assignment failed (cost max={cost.max()}, min={cost.min()}): {e}') from e
         matched_row_inds = torch.from_numpy(matched_row_inds).to(
             preds['lines'].device)
         matched_col_inds = torch.from_numpy(matched_col_inds).to(

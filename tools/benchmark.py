@@ -1,14 +1,15 @@
 # Copyright (c) OpenMMLab. All rights reserved.
 import argparse
 import time
-import torch
-from mmcv import Config
-from mmcv.parallel import MMDataParallel
-from mmcv.runner import load_checkpoint, wrap_fp16_model
+import os.path as osp
 import sys
-from mmdet3d.datasets import build_dataset
-from mmdet3d.models import build_detector
-from tools.misc.fuse_conv_bn import fuse_module
+import torch
+from mmcv.cnn import fuse_conv_bn
+from mmengine.config import Config
+from mmengine.registry import init_default_scope
+from mmengine.runner import load_checkpoint
+
+sys.path.insert(0, osp.abspath(osp.join(osp.dirname(__file__), '..')))
 
 def parse_args():
     parser = argparse.ArgumentParser(description='MMDet benchmark a model')
@@ -62,6 +63,9 @@ def main():
                 print(_module_path)
                 plg_lib = importlib.import_module(_module_path)
 
+    init_default_scope(cfg.get('default_scope', 'mmdet3d'))
+    from plugin.utils.registry import DATASETS, MODELS
+
     # set cudnn_benchmark
     if cfg.get('cudnn_benchmark', False):
         torch.backends.cudnn.benchmark = True
@@ -70,7 +74,7 @@ def main():
 
     # build the dataloader
     # TODO: support multiple images per gpu (only minor changes are needed)
-    dataset = build_dataset(cfg.data.test)
+    dataset = DATASETS.build(cfg.data.test)
     from plugin.datasets.builder import build_dataloader
 
     data_loader = build_dataloader(
@@ -85,16 +89,15 @@ def main():
 
     # build the model and load checkpoint
     cfg.model.train_cfg = None
-    model = build_detector(cfg.model, test_cfg=cfg.get('test_cfg'))
-    fp16_cfg = cfg.get('fp16', None)
-    if fp16_cfg is not None:
-        wrap_fp16_model(model)
+    model = MODELS.build(cfg.model)
     if args.checkpoint is not None:
         load_checkpoint(model, args.checkpoint, map_location='cpu')
     if args.fuse_conv_bn:
-       model = fuse_module(model)
+       model = fuse_conv_bn(model)
 
-    model = MMDataParallel(model, device_ids=[0])
+    cuda = torch.cuda.is_available()
+    model = model.to('cuda' if cuda else 'cpu')  # also the data preprocessor's device
+    synchronize = torch.cuda.synchronize if cuda else (lambda: None)
 
     model.eval()
 
@@ -104,12 +107,12 @@ def main():
 
     # benchmark with several samples and take the average
     for i, data in enumerate(data_loader):
-        torch.cuda.synchronize()
+        synchronize()
         start_time = time.perf_counter()
         with torch.no_grad():
-            model(return_loss=False, rescale=True, **data)
+            model(return_loss=False, rescale=True, **model.data_preprocessor(data))
 
-        torch.cuda.synchronize()
+        synchronize()
         elapsed = time.perf_counter() - start_time
 
         if i >= num_warmup:

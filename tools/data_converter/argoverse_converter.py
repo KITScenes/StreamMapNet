@@ -3,7 +3,7 @@ from multiprocessing import Pool
 import multiprocessing
 from random import sample
 import time
-import mmcv
+import mmengine
 import logging
 from pathlib import Path
 from os import path as osp
@@ -131,7 +131,7 @@ def create_av2_infos_mp(root_path,
         info_path = osp.join(dest_path,
                                     '{}_map_infos_{}.pkl'.format(info_prefix, split))
     print(f'saving results to {info_path}')
-    mmcv.dump(infos, info_path)
+    mmengine.dump(infos, info_path)
 
 def get_data_from_logid(log_id, loaders, data_root):
     samples = []

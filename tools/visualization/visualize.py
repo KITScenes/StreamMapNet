@@ -1,9 +1,12 @@
 import argparse
-import mmcv
-from mmcv import Config
 import os
-from mmdet3d.datasets import build_dataset, build_dataloader
-from IPython import embed
+import sys
+from mmengine.config import Config
+from mmengine.fileio import load
+from mmengine.registry import init_default_scope
+from mmengine.utils import track_iter_progress
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../..')))
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -58,8 +61,10 @@ def main():
     args = parse_args()
     cfg = Config.fromfile(args.config)
     import_plugin(cfg)
+    init_default_scope(cfg.get('default_scope', 'mmdet3d'))
+    from plugin.utils.registry import DATASETS
     # build the dataset
-    dataset = build_dataset(cfg.eval_config)
+    dataset = DATASETS.build(cfg.eval_config)
 
     # ann_file = mmcv.load('datasets/nuScenes/nuscenes_map_infos_val.pkl')
     scene_name2idx = {}
@@ -74,8 +79,8 @@ def main():
     scene_dir = os.path.join(args.out_dir, scene_name)
     os.makedirs(scene_dir, exist_ok=True)
     start_idx = scene_name2idx[scene_name][0]
-    results = mmcv.load(args.result)
-    for idx in mmcv.track_iter_progress(scene_name2idx[scene_name]):
+    results = load(args.result) if args.result is not None else None
+    for idx in track_iter_progress(scene_name2idx[scene_name]):
         
         out_dir = os.path.join(scene_dir, str(idx - start_idx + 1))
         gt_dir = os.path.join(out_dir, 'gt')

@@ -2,7 +2,7 @@ import torch
 import torch.nn as nn
 import numpy as np
 from PIL import Image
-from mmcv.runner import force_fp32, auto_fp16
+from plugin.utils.fp16_utils import force_fp32, auto_fp16
 
 class Grid(object):
     def __init__(self, use_h, use_w, rotate = 1, offset=False, ratio = 0.5, mode=0, prob = 1.):
@@ -111,12 +111,12 @@ class GridMask(nn.Module):
         mask = np.asarray(mask)
         mask = mask[(hh-h)//2:(hh-h)//2+h, (ww-w)//2:(ww-w)//2+w]
 
-        mask = torch.from_numpy(mask).to(x.dtype).cuda()
+        mask = torch.from_numpy(mask).to(device=x.device, dtype=x.dtype)  # the device of x, not .cuda()
         if self.mode == 1:
             mask = 1-mask
         mask = mask.expand_as(x)
         if self.offset:
-            offset = torch.from_numpy(2 * (np.random.rand(h,w) - 0.5)).to(x.dtype).cuda()
+            offset = torch.from_numpy(2 * (np.random.rand(h,w) - 0.5)).to(device=x.device, dtype=x.dtype)
             x = x * mask + offset * (1 - mask)
         else:
             x = x * mask 

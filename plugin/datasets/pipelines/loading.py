@@ -1,6 +1,7 @@
 import mmcv
 import numpy as np
-from mmdet.datasets.builder import PIPELINES
+
+from plugin.utils.registry import PIPELINES
 
 @PIPELINES.register_module(force=True)
 class LoadMultiViewImagesFromFiles(object):

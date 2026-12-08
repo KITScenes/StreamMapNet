@@ -1,11 +1,10 @@
 import numpy as np
-from mmcv.parallel import DataContainer as DC
+from mmcv.transforms import to_tensor
+from mmdet3d.structures.points import BasePoints
 
-from mmdet3d.core.points import BasePoints
-from mmdet.datasets.builder import PIPELINES
-from mmdet.datasets.pipelines import to_tensor
-
-from ...kitscenes_loading import DeferredJpegs, is_deferred
+from plugin.kitscenes_loading import DeferredJpegs, is_deferred
+from plugin.utils.data_container import DataContainer as DC
+from plugin.utils.registry import PIPELINES
 
 @PIPELINES.register_module()
 class FormatBundleMap(object):
@@ -13,13 +12,11 @@ class FormatBundleMap(object):
 
     These fields are formatted as follows.
 
-    - img: (1) transpose, (2) to tensor, (3) to DataContainer (stack=True)
+    - img: (1) transpose, (2) to tensor, (3) to DataContainer (stack=True); deferred JPEGs (img_decoder
+      'dali'/'gpu'): DataContainer(DeferredJpegs, cpu_only=True), decoded by the model's MapDataPreprocessor
     - semantic_mask (if exists): (1) to tensor, (2) to DataContainer (stack=True)
     - vectors (if exists): (1) to DataContainer (cpu_only=True)
     - img_metas: (1) to DataContainer (cpu_only=True)
-
-    Deferred JPEGs (KITScenes, ``img_decoder`` 'dali' / 'gpu') become ``DataContainer(DeferredJpegs, cpu_only=True)``;
-    the mapper's ``forward`` decodes them into the (N, 3, H, W) tensor per sample the CPU path stacks here.
     """
 
     supports_deferred_images = True
@@ -53,7 +50,7 @@ class FormatBundleMap(object):
             results[key] = DC(to_tensor(results[key]), stack=False)
 
         if 'img' in results and self.process_img:
-            if is_deferred(results['img']):
+            if is_deferred(results['img']):  # the bytes and the recorded steps, passed on untouched by the collate
                 results['img'] = DC(DeferredJpegs(results['img']), cpu_only=True)
             elif isinstance(results['img'], list):
                 # process multiple imgs in single frame
@@ -82,3 +79,35 @@ class FormatBundleMap(object):
         repr_str = self.__class__.__name__
         repr_str += f'(process_img={self.process_img}, '
         return repr_str
+
+
+@PIPELINES.register_module()
+class Collect3D(object):
+    """mmdet3d 1.0's ``Collect3D`` (mmdet3d 1.x packs with ``Pack3DDetInputs`` instead): the ``keys`` of the
+    results, and their ``meta_keys`` in ``img_metas`` (a ``cpu_only`` DataContainer).
+
+    Args:
+        keys (Sequence[str]): keys of the results to collect.
+        meta_keys (Sequence[str]): keys of the results to collect into ``img_metas``; missing ones are skipped.
+    """
+
+    supports_deferred_images = True
+
+    def __init__(self, keys, meta_keys=('filename', 'ori_shape', 'img_shape', 'pad_shape', 'scale_factor',
+                                        'img_norm_cfg', 'sample_idx', 'pts_filename')):
+        self.keys = keys
+        self.meta_keys = meta_keys
+
+    def __call__(self, results):
+        data = {}
+        img_metas = {}
+        for key in self.meta_keys:
+            if key in results:
+                img_metas[key] = results[key]
+        data['img_metas'] = DC(img_metas, cpu_only=True)
+        for key in self.keys:
+            data[key] = results[key]
+        return data
+
+    def __repr__(self):
+        return f'{self.__class__.__name__}(keys={self.keys}, meta_keys={self.meta_keys})'

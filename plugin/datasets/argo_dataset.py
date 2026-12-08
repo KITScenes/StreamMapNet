@@ -1,10 +1,10 @@
 from .base_dataset import BaseMapDataset
 from .map_utils.av2map_extractor import AV2MapExtractor
-from mmdet.datasets import DATASETS
+from plugin.utils.registry import DATASETS
 import numpy as np
 from .visualize.renderer import Renderer
 from time import time
-import mmcv
+from mmengine.fileio import load
 from IPython import embed
 
 @DATASETS.register_module()
@@ -60,7 +60,7 @@ class AV2Dataset(BaseMapDataset):
         """
         
         start_time = time()
-        ann = mmcv.load(ann_file)
+        ann = load(ann_file)
         self.id2map = ann['id2map']
         samples = ann['samples']
         samples = samples[::self.interval]

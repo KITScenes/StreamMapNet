@@ -5,20 +5,21 @@ import copy
 
 import torch
 import torch.nn as nn
-from mmcv.cnn import build_activation_layer, build_norm_layer, xavier_init
-from mmcv.cnn.bricks.registry import (TRANSFORMER_LAYER,
-                                      TRANSFORMER_LAYER_SEQUENCE)
+from mmcv.cnn import build_activation_layer, build_norm_layer
+from mmengine.model.weight_init import xavier_init
+from plugin.utils.registry import (TRANSFORMER_LAYER,
+                                   TRANSFORMER_LAYER_SEQUENCE)
 from mmcv.cnn.bricks.transformer import (BaseTransformerLayer,
                                          TransformerLayerSequence,
                                          build_transformer_layer)
-from mmcv.runner.base_module import BaseModule, ModuleList
+from mmengine.model import BaseModule, ModuleList
 
-from mmdet.models.utils.builder import TRANSFORMER
+from plugin.utils.registry import TRANSFORMER
 
-from mmdet.models.utils.transformer import Transformer
+from plugin.utils.transformer import Transformer
 
 from .CustomMSDeformableAttention import CustomMSDeformableAttention
-from mmdet.models.utils.transformer import inverse_sigmoid
+from mmdet.models.layers.transformer import inverse_sigmoid
     
 @TRANSFORMER_LAYER_SEQUENCE.register_module()
 class MapTransformerDecoder_new(BaseModule):

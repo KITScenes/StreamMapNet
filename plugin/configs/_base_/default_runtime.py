@@ -1,3 +1,4 @@
+default_scope = 'mmdet3d'  # OpenMMLab 2.x: the registry of the plugin's modules (plugin/utils/registry.py)
 checkpoint_config = dict(interval=1)
 # yapf:disable push
 # By default we use textlogger hook and tensorboard

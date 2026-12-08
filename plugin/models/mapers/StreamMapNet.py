@@ -1,18 +1,13 @@
-import mmcv
 import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch.nn.utils.rnn import pad_sequence
-from torchvision.models.resnet import resnet18, resnet50
-
-from mmdet3d.models.builder import (build_backbone, build_head,
-                                    build_neck)
+from mmengine.logging import MMLogger
+from mmengine.runner import load_checkpoint
 
 from .base_mapper import BaseMapper, MAPPERS
 from copy import deepcopy
 from ..utils.memory_buffer import StreamTensorMemory
-from mmcv.cnn.utils import constant_init, kaiming_init
 
 @MAPPERS.register_module()
 class StreamMapNet(BaseMapper):
@@ -27,21 +22,22 @@ class StreamMapNet(BaseMapper):
                  model_name=None, 
                  streaming_cfg=dict(),
                  pretrained=None,
+                 data_preprocessor=None,
                  **kwargs):
-        super().__init__()
+        super().__init__(data_preprocessor=data_preprocessor)
 
         #Attribute
         self.model_name = model_name
         self.last_epoch = None
   
-        self.backbone = build_backbone(backbone_cfg)
+        self.backbone = MAPPERS.build(backbone_cfg)
 
         if neck_cfg is not None:
-            self.neck = build_head(neck_cfg)
+            self.neck = MAPPERS.build(neck_cfg)
         else:
             self.neck = nn.Identity()
 
-        self.head = build_head(head_cfg)
+        self.head = MAPPERS.build(head_cfg)
         self.num_decoder_layers = self.head.transformer.decoder.num_layers
         
         # BEV 
@@ -54,7 +50,7 @@ class StreamMapNet(BaseMapper):
         else:
             self.streaming_bev = False
         if self.streaming_bev:
-            self.stream_fusion_neck = build_neck(streaming_cfg['fusion_cfg'])
+            self.stream_fusion_neck = MAPPERS.build(streaming_cfg['fusion_cfg'])
             self.batch_size = streaming_cfg['batch_size']
             self.bev_memory = StreamTensorMemory(
                 self.batch_size,
@@ -76,10 +72,7 @@ class StreamMapNet(BaseMapper):
     def init_weights(self, pretrained=None):
         """Initialize model weights."""
         if pretrained:
-            import logging
-            logger = logging.getLogger()
-            from mmcv.runner import load_checkpoint
-            load_checkpoint(self, pretrained, strict=False, logger=logger)
+            load_checkpoint(self, pretrained, strict=False, logger=MMLogger.get_current_instance())
         else:
             try:
                 self.neck.init_weights()

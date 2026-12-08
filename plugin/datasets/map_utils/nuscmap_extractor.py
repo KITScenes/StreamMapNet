@@ -67,7 +67,11 @@ class NuscMapExtractor(object):
             final_pgeom.append(pgeom)
 
             for o in tree.query(pgeom):
-                o_idx = index_by_id[id(o)]
+                if isinstance(o, (int, np.integer)):  # shapely >= 2: indices into ped_geoms
+                    o_idx = int(o)
+                    o = ped_geoms[o_idx]
+                else:  # shapely 1.x: the geometries
+                    o_idx = index_by_id[id(o)]
                 if o_idx not in remain_idx:
                     continue
 

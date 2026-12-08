@@ -10,15 +10,15 @@ import warnings
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from mmcv.cnn import xavier_init, constant_init
-from mmcv.cnn.bricks.registry import (ATTENTION,
+from mmengine.model.weight_init import xavier_init, constant_init
+from plugin.utils.registry import (ATTENTION,
                                       TRANSFORMER_LAYER,
                                       TRANSFORMER_LAYER_SEQUENCE)
 from mmcv.cnn.bricks.transformer import build_attention
 import math
-from mmcv.runner import force_fp32, auto_fp16
+from plugin.utils.fp16_utils import force_fp32, auto_fp16
 
-from mmcv.runner.base_module import BaseModule, ModuleList, Sequential
+from mmengine.model import BaseModule, ModuleList, Sequential
 
 from mmcv.utils import ext_loader
 from .multi_scale_deformable_attn_function import MultiScaleDeformableAttnFunction_fp32, \
@@ -567,7 +567,6 @@ class MSIPM3D(BaseModule):
         #     bs, num_query, self.num_heads, self.num_levels * self.num_points)
         attention_weights = query.new_ones((bs, num_query, self.num_heads, self.num_levels * self.num_points))
         attention_weights = attention_weights.softmax(-1)
-        # import pdb;pdb.set_trace()
         attention_weights = attention_weights.view(bs, num_query,
                                                    self.num_heads,
                                                    self.num_levels,

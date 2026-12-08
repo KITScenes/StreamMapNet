@@ -1,18 +1,11 @@
 import copy
-import imp
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from mmdet.models import BACKBONES
-from mmcv.runner import force_fp32, auto_fp16
 import numpy as np
-import mmcv
-import cv2 as cv
-from mmdet.models.utils import build_transformer
-from mmcv.cnn.bricks.transformer import FFN, build_positional_encoding
+from plugin.utils.registry import BACKBONES, MODELS
 from .bevformer.grid_mask import GridMask
-from mmdet3d.models import builder
 
 
 class UpsampleBlock(nn.Module):
@@ -75,9 +68,9 @@ class BEVFormerBackbone(nn.Module):
         self.use_grid_mask = use_grid_mask
 
         if img_backbone:
-            self.img_backbone = builder.build_backbone(img_backbone)
+            self.img_backbone = MODELS.build(img_backbone)
         if img_neck is not None:
-            self.img_neck = builder.build_neck(img_neck)
+            self.img_neck = MODELS.build(img_neck)
             self.with_img_neck = True
         else:
             self.with_img_neck = False
@@ -88,9 +81,8 @@ class BEVFormerBackbone(nn.Module):
         self.real_w = roi_size[0]
         self.real_h = roi_size[1]
     
-        self.positional_encoding = build_positional_encoding(
-            positional_encoding)
-        self.transformer = build_transformer(transformer)
+        self.positional_encoding = MODELS.build(positional_encoding)
+        self.transformer = MODELS.build(transformer)
         self.embed_dims = self.transformer.embed_dims
         
         self.upsample = upsample

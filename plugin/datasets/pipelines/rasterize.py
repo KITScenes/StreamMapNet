@@ -1,5 +1,5 @@
 import numpy as np
-from mmdet.datasets.builder import PIPELINES
+from plugin.utils.registry import PIPELINES
 from shapely.geometry import LineString, Polygon
 from shapely import affinity
 import cv2
@@ -18,6 +18,8 @@ class RasterizeMap(object):
         thickness (int): thickness of rasterized lines
         coords_dim (int): dimension of point coordinates
     """
+
+    supports_deferred_images = True  # touches no camera image
 
     def __init__(self, 
                  roi_size: Union[Tuple, List], 

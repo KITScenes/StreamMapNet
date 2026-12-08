@@ -1,10 +1,9 @@
 from abc import ABCMeta, abstractmethod
 
 import torch.nn as nn
-from mmcv.runner import auto_fp16
-from mmcv.utils import print_log
+from mmengine.logging import MMLogger, print_log
 
-from mmdet.utils import get_root_logger
+from plugin.utils.fp16_utils import auto_fp16
 
 
 class BaseMapHead(nn.Module, metaclass=ABCMeta):
@@ -21,7 +20,7 @@ class BaseMapHead(nn.Module, metaclass=ABCMeta):
                 Defaults to None.
         """
         if pretrained is not None:
-            logger = get_root_logger()
+            logger = MMLogger.get_current_instance()
             print_log(f'load model from: {pretrained}', logger=logger)
 
     @auto_fp16(apply_to=('img', ))

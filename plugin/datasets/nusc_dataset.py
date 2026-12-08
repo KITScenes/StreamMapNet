@@ -1,9 +1,9 @@
 from.base_dataset import BaseMapDataset
 from .map_utils.nuscmap_extractor import NuscMapExtractor
-from mmdet.datasets import DATASETS
+from plugin.utils.registry import DATASETS
 import numpy as np
 from .visualize.renderer import Renderer
-import mmcv
+from mmengine.fileio import load
 from time import time
 from pyquaternion import Quaternion
 import math
@@ -40,7 +40,7 @@ class NuscDataset(BaseMapDataset):
         """
         
         start_time = time()
-        ann = mmcv.load(ann_file)
+        ann = load(ann_file)
         samples = ann[::self.interval]
         
         print(f'collected {len(samples)} samples in {(time() - start_time):.2f}s')
