@@ -26,6 +26,7 @@ from mmdet.utils import get_root_logger
 import time
 import os.path as osp
 from ...datasets.builder import build_dataloader
+from ...datasets import kitscenes_benchmark
 from ..evaluation.eval_hooks import CustomDistEvalHook
 
 def custom_train_detector(model,
@@ -37,6 +38,8 @@ def custom_train_detector(model,
                    eval_model=None,
                    meta=None):
     logger = get_root_logger(cfg.log_level)
+    # KITScenes configs size the schedule from their train infos: refuse another training file, report the epochs
+    kitscenes_benchmark.check_schedule(cfg, dataset, get_dist_info()[1], log=logger.info)
 
     # prepare data loaders
    
@@ -200,5 +203,16 @@ def custom_train_detector(model,
         runner.resume(cfg.resume_from)
     elif cfg.load_from:
         runner.load_checkpoint(cfg.load_from)
+
+    # set iter: the streaming sampler counts its iterations itself (_iters, the switch from single frames to
+    # sequences at num_iters_to_seq); after a resume it continues at the runner's iteration (as GlobalMapNet)
+    samplers = list()
+    for data_loader in data_loaders:
+        samplers += [data_loader.sampler, data_loader.batch_sampler]
+    for sampler in samplers:
+        if isinstance(sampler, torch.utils.data.Sampler) and hasattr(sampler, '_iters') and sampler._iters != runner.iter:
+            sampler._iters = runner.iter
+            logger.info(f"set sampler {sampler} iter to {runner.iter}")
+
     runner.run(data_loaders, cfg.workflow)
 

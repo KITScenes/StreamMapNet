@@ -187,6 +187,9 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         max_len: Maximum sequence sampling length
         num_iters_to_seq: After `num_iters_to_seq` iterations, 
             start sequential sampling. Default: 0
+        seq_at_num_iters (bool): Start the sequences right at `num_iters_to_seq`. Default False (upstream): a
+            group keeps yielding single frames until it has handed out all of its shuffled frames, so the
+            sequences start up to one pass over the dataset late. The KITScenes configs set True.
         samples_per_gpu (optional): Per gpu batchsize. Default: 1
         num_replicas (optional): Number of processes participating in
             distributed training.
@@ -204,7 +207,8 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
                  samples_per_gpu=1,
                  num_replicas=None,
                  rank=None,
-                 seed=0):
+                 seed=0,
+                 seq_at_num_iters=False):
 
         _rank, _num_replicas = get_dist_info()
         if num_replicas is None:
@@ -225,6 +229,7 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         self.size = len(self.dataset)
         self._iters = 0
         self.num_iters_to_seq = num_iters_to_seq
+        self.seq_at_num_iters = seq_at_num_iters
         
         assert hasattr(self.dataset, 'flag')
         self.flag = self.dataset.flag
@@ -271,7 +276,10 @@ class InfiniteGroupEachSampleInBatchSampler(Sampler):
         while True:
             if self._iters < self.num_iters_to_seq or self.seq_split_num == -1:
                 shuffled = torch.randperm(len(sample_ids), generator=self.sub_seq_generator).tolist()
-                yield from [[sample_ids[i]] for i in shuffled]
+                for i in shuffled:
+                    if self.seq_at_num_iters and self.seq_split_num != -1 and self._iters >= self.num_iters_to_seq:
+                        break  # single-frame phase over: sequences from now on, not after this shuffled pass
+                    yield [sample_ids[i]]
             
             else:
                 # split the sequence into parts

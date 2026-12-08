@@ -5,6 +5,8 @@ from mmdet3d.core.points import BasePoints
 from mmdet.datasets.builder import PIPELINES
 from mmdet.datasets.pipelines import to_tensor
 
+from ...kitscenes_loading import DeferredJpegs, is_deferred
+
 @PIPELINES.register_module()
 class FormatBundleMap(object):
     """Format data for map tasks and then collect data for model input.
@@ -15,7 +17,12 @@ class FormatBundleMap(object):
     - semantic_mask (if exists): (1) to tensor, (2) to DataContainer (stack=True)
     - vectors (if exists): (1) to DataContainer (cpu_only=True)
     - img_metas: (1) to DataContainer (cpu_only=True)
+
+    Deferred JPEGs (KITScenes, ``img_decoder`` 'dali' / 'gpu') become ``DataContainer(DeferredJpegs, cpu_only=True)``;
+    the mapper's ``forward`` decodes them into the (N, 3, H, W) tensor per sample the CPU path stacks here.
     """
+
+    supports_deferred_images = True
 
     def __init__(self, process_img=True, 
                 keys=['img', 'semantic_mask', 'vectors'], 
@@ -46,7 +53,9 @@ class FormatBundleMap(object):
             results[key] = DC(to_tensor(results[key]), stack=False)
 
         if 'img' in results and self.process_img:
-            if isinstance(results['img'], list):
+            if is_deferred(results['img']):
+                results['img'] = DC(DeferredJpegs(results['img']), cpu_only=True)
+            elif isinstance(results['img'], list):
                 # process multiple imgs in single frame
                 imgs = [img.transpose(2, 0, 1) for img in results['img']]
                 imgs = np.ascontiguousarray(np.stack(imgs, axis=0))

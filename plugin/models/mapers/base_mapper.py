@@ -7,6 +7,8 @@ from mmcv.utils import print_log
 from mmdet.utils import get_root_logger
 from mmdet3d.models.builder import DETECTORS
 
+from ...kitscenes_loading import decode_deferred_images, has_deferred_images
+
 MAPPERS = DETECTORS
 
 class BaseMapper(nn.Module, metaclass=ABCMeta):
@@ -87,8 +89,14 @@ class BaseMapper(nn.Module, metaclass=ABCMeta):
         and List[dict]), and when ``resturn_loss=False``, img and img_meta
         should be double nested (i.e.  List[Tensor], List[List[dict]]), with
         the outer list indicating test time augmentations.
+
+        KITScenes with ``img_decoder`` 'dali' / 'gpu': ``img`` holds each sample's JPEGs and recorded image
+        transforms (``DeferredJpegs``); they are decoded and transformed here, on the model's device, into the
+        tensor the CPU pipeline would have given, in training and in testing.
         """
-        
+        if has_deferred_images(kwargs.get('img')):
+            kwargs['img'] = decode_deferred_images(kwargs['img'], next(self.parameters()).device)
+
         if return_loss:
             return self.forward_train(*args, **kwargs)
         else:
